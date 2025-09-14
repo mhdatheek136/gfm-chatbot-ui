@@ -1,15 +1,19 @@
 export const CONFIG = {
   // API URLs
   BASE_URL: "http://localhost:8000/api",
-  AUTH_BASE_URL: "https://api.tadawulydev.gfm.support/api/v1/auth/tadawuly",
+// AUTH_BASE_URL: "https://api.tadawulydev.gfm.support/api/v1/auth/tadawuly",
+  AUTH_BASE_URL: "https://api.tadawuly.gfm.support/api/v1/auth/tadawuly",
   HEALTH_CHECK_URL: "http://localhost:8000/health",
 
   // Demo user credentials
   DEMO_USER_ID: "demo-user-01",
 
   // Default login credentials
-  DEFAULT_EMAIL: "y.zainab@globalfinancialmedia.com",
-  DEFAULT_PASSWORD: "123456789",
+  // DEFAULT_EMAIL: "y.zainab@globalfinancialmedia.com",
+  // DEFAULT_PASSWORD: "123456789",
+  DEFAULT_EMAIL: "sheeraz@gmail.com",
+  DEFAULT_PASSWORD: "123456",
+
 
   // Timeouts (in milliseconds)
   API_TIMEOUT: 60000,

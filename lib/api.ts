@@ -33,7 +33,7 @@ const getAuthHeaders = (): Record<string, string> => {
   }
 
   if (authToken) {
-    headers["Authorization"] = `Bearer ${authToken}`
+    headers["Authorization"] = `${authToken}`
   }
 
   return headers
@@ -339,72 +339,231 @@ export const api = {
     return [...mockSessions]
   },
 
-  async sendMessage(sessionId: string, message?: string): Promise<ApiChatResponse> {
-    const backendCheck = await checkBackendAvailability()
-    isBackendAvailable = backendCheck
+async sendMessage(
+  sessionId: string,
+  message?: string,
+  exchange: string = "TDWL",
+  language: string = "EN"
+): Promise<ApiChatResponse> {
+  const backendCheck = await checkBackendAvailability()
+  isBackendAvailable = backendCheck
 
-    if (isBackendAvailable && message) {
-      try {
-        console.log(`[v0] Sending message to backend: ${CONFIG.BASE_URL}/chat/${sessionId}`)
-        const response = await fetch(`${CONFIG.BASE_URL}/chat/${sessionId}`, {
-          method: "POST",
-          headers: getAuthHeaders(),
-          body: JSON.stringify({ message }),
-          signal: AbortSignal.timeout(CONFIG.API_TIMEOUT),
-        })
+  if (isBackendAvailable && message) {
+    try {
+      console.log(`[v0] Sending message to backend: ${CONFIG.BASE_URL}/chat/${sessionId}`)
+      const response = await fetch(`${CONFIG.BASE_URL}/chat/${sessionId}`, {
+        method: "POST",
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ message, exchange, language }),
+        signal: AbortSignal.timeout(CONFIG.API_TIMEOUT),
+      })
 
-        console.log(`[v0] Backend response status: ${response.status}`)
+      console.log(`[v0] Backend response status: ${response.status}`)
 
-        if (response.ok) {
-          const data = await response.json()
-          console.log("[v0] Backend response data:", data)
+      if (response.ok) {
+        const data = await response.json()
+        console.log("[v0] Backend response data:", data)
 
-          return {
-            session_id: data?.session_id || sessionId,
-            messages: Array.isArray(data?.messages) ? data.messages : [],
-            total_messages: data?.total_messages || 0,
-          }
-        } else {
-          const errorText = await response.text()
-          console.error(`[v0] Backend error ${response.status}:`, errorText)
-
-          if (response.status === 401) {
-            logout()
-            throw new Error("Authentication required")
-          } else if (response.status === 403) {
-            throw new Error(errorText || "Message limit reached")
-          } else if (response.status === 404) {
-            throw new Error("Session not found")
-          } else if (response.status === 422) {
-            throw new Error("Invalid message format")
-          }
-
-          throw new Error(`Backend error: ${response.status}`)
+        return {
+          session_id: data?.session_id || sessionId,
+          messages: Array.isArray(data?.messages) ? data.messages : [],
+          total_messages: data?.total_messages || 0,
         }
-      } catch (error) {
-        console.error("[v0] Message sending failed:", error)
+      } else {
+        const errorText = await response.text()
+        console.error(`[v0] Backend error ${response.status}:`, errorText)
 
-        if (
-          error instanceof Error &&
-          (error.message.includes("message limit") ||
-            error.message.includes("Session not found") ||
-            error.message.includes("Invalid message format") ||
-            error.message.includes("Authentication required"))
-        ) {
-          throw error
+        if (response.status === 401) {
+          logout()
+          throw new Error("Authentication required")
+        } else if (response.status === 403) {
+          throw new Error(errorText || "Message limit reached")
+        } else if (response.status === 404) {
+          throw new Error("Session not found")
+        } else if (response.status === 422) {
+          throw new Error("Invalid message format")
         }
 
-        if (error instanceof Error && error.name === "AbortError") {
-          console.log("[v0] Request timeout, backend may be slow")
-          throw new Error("Request timeout - the server is taking too long to respond")
-        }
-
-        throw new Error("Failed to connect to the server")
+        throw new Error(`Backend error: ${response.status}`)
       }
+    } catch (error) {
+      console.error("[v0] Message sending failed:", error)
+
+      if (
+        error instanceof Error &&
+        (error.message.includes("message limit") ||
+          error.message.includes("Session not found") ||
+          error.message.includes("Invalid message format") ||
+          error.message.includes("Authentication required"))
+      ) {
+        throw error
+      }
+
+      if (error instanceof Error && error.name === "AbortError") {
+        console.log("[v0] Request timeout, backend may be slow")
+        throw new Error("Request timeout - the server is taking too long to respond")
+      }
+
+      throw new Error("Failed to connect to the server")
+    }
+  }
+
+  if (!isBackendAvailable && message) {
+    console.log("[v0] Using mock mode for message")
+    const userMessage: ApiMessage = {
+      id: mockMessageCounter++,
+      user_message: message,
+      assistant_message: "",
+      user_feedback: "NONE",
+      created_at: new Date().toISOString(),
     }
 
-    if (!isBackendAvailable && message) {
-      console.log("[v0] Using mock mode for message")
+    const assistantMessage: ApiMessage = {
+      id: mockMessageCounter++,
+      user_message: null,
+      assistant_message: generateMockResponse(message),
+      user_feedback: "NONE",
+      created_at: new Date().toISOString(),
+    }
+
+    if (!mockMessages[sessionId]) {
+      mockMessages[sessionId] = []
+    }
+
+    mockMessages[sessionId].push(userMessage, assistantMessage)
+
+    const session = mockSessions.find((s) => s.session_id === sessionId)
+    if (session) {
+      session.last_message_at = new Date().toISOString()
+    }
+  }
+
+  return {
+    session_id: sessionId,
+    messages: mockMessages[sessionId] || [],
+    total_messages: mockMessages[sessionId]?.length || 0,
+  }
+},
+
+async sendMessageStream(
+  sessionId: string,
+  message: string,
+  exchange: string = "TDWL",
+  language: string = "EN"
+): Promise<StreamingChatResponse> {
+  const backendCheck = await checkBackendAvailability()
+  isBackendAvailable = backendCheck
+
+  if (isBackendAvailable) {
+    try {
+      console.log(`[v0] Sending streaming message to backend: ${CONFIG.BASE_URL}/chat/${sessionId}`)
+      const response = await fetch(`${CONFIG.BASE_URL}/chat/${sessionId}`, {
+        method: "POST",
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ message, exchange, language }),
+        signal: AbortSignal.timeout(CONFIG.API_TIMEOUT),
+      })
+
+      console.log(`[v0] Backend streaming response status: ${response.status}`)
+
+      if (response.ok && response.body) {
+        const reader = response.body.getReader()
+        const decoder = new TextDecoder()
+
+        const stream = new ReadableStream<string>({
+          async start(controller) {
+            try {
+              while (true) {
+                const { done, value } = await reader.read()
+
+                if (done) {
+                  controller.close()
+                  break
+                }
+
+                const chunk = decoder.decode(value, { stream: true })
+                const lines = chunk.split("\n")
+
+                for (const line of lines) {
+                  if (line.startsWith("data: ")) {
+                    const data = line.slice(6).trim()
+
+                    if (data === "Halt") {
+                      controller.close()
+                      return
+                    }
+
+                    try {
+                      const parsed = JSON.parse(data)
+                      controller.enqueue(JSON.stringify(parsed))
+                    } catch (e) {
+                      console.warn("[v0] Failed to parse streaming data:", data)
+                    }
+                  }
+                }
+              }
+            } catch (error) {
+              console.error("[v0] Streaming error:", error)
+              controller.error(error)
+            }
+          },
+        })
+
+        return {
+          stream,
+          sessionId,
+        }
+      } else {
+        const errorText = await response.text()
+        console.error(`[v0] Backend streaming error ${response.status}:`, errorText)
+
+        if (response.status === 401) {
+          logout()
+          throw new Error("Authentication required")
+        } else if (response.status === 403) {
+          throw new Error(errorText || "Message limit reached")
+        } else if (response.status === 404) {
+          throw new Error("Session not found")
+        } else if (response.status === 422) {
+          throw new Error("Invalid message format")
+        }
+
+        throw new Error(`Backend error: ${response.status}`)
+      }
+    } catch (error) {
+      console.error("[v0] Streaming message sending failed:", error)
+
+      if (
+        error instanceof Error &&
+        (error.message.includes("message limit") ||
+          error.message.includes("Session not found") ||
+          error.message.includes("Invalid message format") ||
+          error.message.includes("Authentication required"))
+      ) {
+        throw error
+      }
+
+      if (error instanceof Error && error.name === "AbortError") {
+        console.log("[v0] Request timeout, backend may be slow")
+        throw new Error("Request timeout - the server is taking too long to respond")
+      }
+
+      throw new Error("Failed to connect to the server")
+    }
+  }
+
+  // Fallback to mock streaming for demo mode
+  const mockResponse = generateMockResponse(message)
+  const words = mockResponse.split(" ")
+
+  const stream = new ReadableStream<string>({
+    async start(controller) {
+      for (const word of words) {
+        const chunk = JSON.stringify({ role: "assistant", content: word + " " })
+        controller.enqueue(chunk)
+        await new Promise((resolve) => setTimeout(resolve, 50))
+      }
+
       const userMessage: ApiMessage = {
         id: mockMessageCounter++,
         user_message: message,
@@ -416,7 +575,7 @@ export const api = {
       const assistantMessage: ApiMessage = {
         id: mockMessageCounter++,
         user_message: null,
-        assistant_message: generateMockResponse(message),
+        assistant_message: mockResponse,
         user_feedback: "NONE",
         created_at: new Date().toISOString(),
       }
@@ -431,174 +590,24 @@ export const api = {
       if (session) {
         session.last_message_at = new Date().toISOString()
       }
-    }
 
-    return {
-      session_id: sessionId,
-      messages: mockMessages[sessionId] || [],
-      total_messages: mockMessages[sessionId]?.length || 0,
-    }
-  },
-
-  async sendMessageStream(sessionId: string, message: string): Promise<StreamingChatResponse> {
-    const backendCheck = await checkBackendAvailability()
-    isBackendAvailable = backendCheck
-
-    if (isBackendAvailable) {
-      try {
-        console.log(`[v0] Sending streaming message to backend: ${CONFIG.BASE_URL}/chat/${sessionId}`)
-        const response = await fetch(`${CONFIG.BASE_URL}/chat/${sessionId}`, {
-          method: "POST",
-          headers: getAuthHeaders(),
-          body: JSON.stringify({ message }),
-          signal: AbortSignal.timeout(CONFIG.API_TIMEOUT),
-        })
-
-        console.log(`[v0] Backend streaming response status: ${response.status}`)
-
-        if (response.ok && response.body) {
-          const reader = response.body.getReader()
-          const decoder = new TextDecoder()
-
-          const stream = new ReadableStream<string>({
-            async start(controller) {
-              try {
-                while (true) {
-                  const { done, value } = await reader.read()
-
-                  if (done) {
-                    controller.close()
-                    break
-                  }
-
-                  const chunk = decoder.decode(value, { stream: true })
-                  const lines = chunk.split("\n")
-
-                  for (const line of lines) {
-                    if (line.startsWith("data: ")) {
-                      const data = line.slice(6).trim()
-
-                      if (data === "Halt") {
-                        controller.close()
-                        return
-                      }
-
-                      try {
-                        const parsed = JSON.parse(data)
-                        controller.enqueue(JSON.stringify(parsed))
-                      } catch (e) {
-                        console.warn("[v0] Failed to parse streaming data:", data)
-                      }
-                    }
-                  }
-                }
-              } catch (error) {
-                console.error("[v0] Streaming error:", error)
-                controller.error(error)
-              }
-            },
-          })
-
-          return {
-            stream,
-            sessionId,
-          }
-        } else {
-          const errorText = await response.text()
-          console.error(`[v0] Backend streaming error ${response.status}:`, errorText)
-
-          if (response.status === 401) {
-            logout()
-            throw new Error("Authentication required")
-          } else if (response.status === 403) {
-            throw new Error(errorText || "Message limit reached")
-          } else if (response.status === 404) {
-            throw new Error("Session not found")
-          } else if (response.status === 422) {
-            throw new Error("Invalid message format")
-          }
-
-          throw new Error(`Backend error: ${response.status}`)
-        }
-      } catch (error) {
-        console.error("[v0] Streaming message sending failed:", error)
-
-        if (
-          error instanceof Error &&
-          (error.message.includes("message limit") ||
-            error.message.includes("Session not found") ||
-            error.message.includes("Invalid message format") ||
-            error.message.includes("Authentication required"))
-        ) {
-          throw error
-        }
-
-        if (error instanceof Error && error.name === "AbortError") {
-          console.log("[v0] Request timeout, backend may be slow")
-          throw new Error("Request timeout - the server is taking too long to respond")
-        }
-
-        throw new Error("Failed to connect to the server")
+      const finalPayload = {
+        session_id: sessionId,
+        messages: mockMessages[sessionId],
+        total_messages: mockMessages[sessionId].length,
       }
-    }
 
-    // Fallback to mock streaming for demo mode
-    const mockResponse = generateMockResponse(message)
-    const words = mockResponse.split(" ")
+      controller.enqueue(JSON.stringify(finalPayload))
+      controller.close()
+    },
+  })
 
-    const stream = new ReadableStream<string>({
-      async start(controller) {
-        // Simulate streaming by sending words one by one
-        for (const word of words) {
-          const chunk = JSON.stringify({ role: "assistant", content: word + " " })
-          controller.enqueue(chunk)
-          await new Promise((resolve) => setTimeout(resolve, 50))
-        }
+  return {
+    stream,
+    sessionId,
+  }
+},
 
-        // Send final payload
-        const userMessage: ApiMessage = {
-          id: mockMessageCounter++,
-          user_message: message,
-          assistant_message: "",
-          user_feedback: "NONE",
-          created_at: new Date().toISOString(),
-        }
-
-        const assistantMessage: ApiMessage = {
-          id: mockMessageCounter++,
-          user_message: null,
-          assistant_message: mockResponse,
-          user_feedback: "NONE",
-          created_at: new Date().toISOString(),
-        }
-
-        if (!mockMessages[sessionId]) {
-          mockMessages[sessionId] = []
-        }
-
-        mockMessages[sessionId].push(userMessage, assistantMessage)
-
-        const session = mockSessions.find((s) => s.session_id === sessionId)
-        if (session) {
-          session.last_message_at = new Date().toISOString()
-        }
-
-        const finalPayload = {
-          session_id: sessionId,
-          messages: mockMessages[sessionId],
-          total_messages: mockMessages[sessionId].length,
-        }
-
-        controller.enqueue(JSON.stringify(finalPayload))
-        controller.close()
-      },
-    })
-
-    return {
-      stream,
-      sessionId,
-    }
-  },
 
   async getChatHistory(sessionId: string): Promise<ApiChatResponse> {
     const backendCheck = await checkBackendAvailability()
